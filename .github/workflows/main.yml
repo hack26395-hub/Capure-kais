@@ -47,10 +47,13 @@ jobs:
 
       - name: Download Bouncy Castle jars
         run: |
-          mkdir -p libs
+          mkdir -p libs app/libs app/src/main/libs
           curl -fsSL -o libs/bcprov-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcpkix-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.78.1/bcpkix-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcutil-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcutil-jdk18on/1.78.1/bcutil-jdk18on-1.78.1.jar"
+          cp libs/*.jar app/libs/
+          cp libs/*.jar app/src/main/libs/
+          ls -la libs/
 
       - name: Install Gradle if needed
         run: |
@@ -63,10 +66,12 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_SDK: /usr/local/lib/android/sdk
-          CLASSPATH: "libs/*"
+          CLASSPATH: "libs/*:app/libs/*"
+          JAVA_TOOL_OPTIONS: "-Djava.class.path=libs/*:app/libs/*"
         run: |
           if [ -f "./build_apk.sh" ]; then
             sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
+            grep -n "javac" ./build_apk.sh || true
             chmod +x ./build_apk.sh
             ./build_apk.sh
           elif [ -f "./gradlew" ]; then
@@ -81,4 +86,3 @@ jobs:
         with:
           name: app-debug-apk
           path: "**/*.apk"
-          
