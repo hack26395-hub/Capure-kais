@@ -18,7 +18,6 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
-          cache: gradle
 
       - name: Configure Android SDK
         env:
@@ -45,49 +44,61 @@ jobs:
             fi
           fi
 
-      - name: Download dependencies (Bouncy Castle & Shizuku)
+      - name: Download dependencies
         run: |
+          set -e
           mkdir -p libs app/libs
           curl -fsSL -o libs/bcprov-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcpkix-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.78.1/bcpkix-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcutil-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcutil-jdk18on/1.78.1/bcutil-jdk18on-1.78.1.jar"
-          curl -fsSL -o libs/shizuku-api.aar "https://repo1.maven.org/maven2/dev/rikka/shizuku/api/13.1.5/api-13.1.5.aar" || true
-          if [ -s libs/shizuku-api.aar ]; then
-            unzip -p libs/shizuku-api.aar classes.jar > libs/shizuku-classes.jar || true
-          fi
+          curl -fsSL -o libs/shizuku-api.aar "https://repo1.maven.org/maven2/dev/rikka/shizuku/api/13.1.5/api-13.1.5.aar"
+          unzip -p libs/shizuku-api.aar classes.jar > libs/shizuku-classes.jar
+          test -s libs/shizuku-classes.jar
           cp libs/*.jar app/libs/
-          ls -la libs/
+          ls -lh libs/
 
-      - name: Run build script
+      - name: Patch and run build_apk.sh
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_SDK: /usr/local/lib/android/sdk
         run: |
-          if [ -f "./build_apk.sh" ]; then
-            sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
-            DEPS_CP=$(find "$(pwd)/libs" -name "*.jar" | tr '\n' ':' | sed 's/:$//')
-            export DEPS_CP
-            python3 - <<'PY'
+          set -e
+          test -f ./build_apk.sh
+          sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
+
+          JARS_CP=$(find "$(pwd)/libs" -maxdepth 1 -name "*.jar" | paste -sd ':' -)
+          echo "JARS_CP=$JARS_CP"
+          grep -n "javac" ./build_apk.sh || true
+
+          JARS_CP="$JARS_CP" python3 - <<'EOF'
+          import os, re
           from pathlib import Path
-          import os
+
           p = Path("build_apk.sh")
-          txt = p.read_text()
-          deps = os.environ.get("DEPS_CP", "")
-          if deps and "javac" in txt:
-              lines = []
-              for line in txt.splitlines():
-                  if "javac" in line and "-classpath" not in line and "-cp " not in line:
-                      line = line.replace("javac ", f'javac -cp "{deps}:" ')
-                  lines.append(line)
-              p.write_text("\n".join(lines) + "\n")
-          PY
-            chmod +x ./build_apk.sh
-            ./build_apk.sh
-          fi
+          txt = p.read_text(encoding="utf-8")
+          jars = os.environ["JARS_CP"]
+
+          def repl(m):
+              full = m.group(0)
+              if "-classpath" in full:
+                  return re.sub(r'(-classpath\s+)(\S+)', rf'\1\2:{jars}', full, count=1)
+              if "-cp " in full:
+                  return re.sub(r'(-cp\s+)(\S+)', rf'\1\2:{jars}', full, count=1)
+              return full.replace("javac ", f'javac -cp "{jars}" ', 1)
+
+          new_txt = re.sub(r'javac[^\n]*', repl, txt)
+          p.write_text(new_txt, encoding="utf-8")
+          EOF
+
+          echo "--- patched javac lines ---"
+          grep -n "javac" ./build_apk.sh || true
+          chmod +x ./build_apk.sh
+          ./build_apk.sh
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
           path: "**/*.apk"
+          
