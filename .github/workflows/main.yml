@@ -66,21 +66,22 @@ jobs:
         run: |
           if [ -f "./build_apk.sh" ]; then
             sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
-            DEPS_CP=$(find "$(pwd)/libs" -name "*.jar" -printf "%p:" | sed 's/:$//')
-            DEPS_CP="$DEPS_CP" python3 - <<'PY'
-              from pathlib import Path
-              import os
-              p = Path("build_apk.sh")
-              txt = p.read_text()
-              deps = os.environ.get("DEPS_CP", "")
-              if deps and "javac" in txt:
-                  lines = []
-                  for line in txt.splitlines():
-                      if "javac" in line and "-classpath" not in line and "-cp " not in line:
-                          line = line.replace("javac ", f'javac -cp "{deps}:" ')
-                      lines.append(line)
-                  p.write_text("\n".join(lines) + "\n")
-              PY
+            DEPS_CP=$(find "$(pwd)/libs" -name "*.jar" | tr '\n' ':' | sed 's/:$//')
+            export DEPS_CP
+            python3 - <<'PY'
+          from pathlib import Path
+          import os
+          p = Path("build_apk.sh")
+          txt = p.read_text()
+          deps = os.environ.get("DEPS_CP", "")
+          if deps and "javac" in txt:
+              lines = []
+              for line in txt.splitlines():
+                  if "javac" in line and "-classpath" not in line and "-cp " not in line:
+                      line = line.replace("javac ", f'javac -cp "{deps}:" ')
+                  lines.append(line)
+              p.write_text("\n".join(lines) + "\n")
+          PY
             chmod +x ./build_apk.sh
             ./build_apk.sh
           fi
@@ -90,4 +91,3 @@ jobs:
         with:
           name: app-debug-apk
           path: "**/*.apk"
-          
