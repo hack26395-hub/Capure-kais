@@ -1,124 +1,77 @@
 name: Build APK
 
 on:
-  workflow_dispatch:
   push:
-    branches: [ "main" ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: '17'
 
-      - name: Configure Android SDK
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+      # يلف d8 باش ينحي الـ classes المكررة بين الـ jars
+      - name: Deduplicate classes in d8
         run: |
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          if [ ! -x "$SDKMANAGER" ]; then
-            SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager -type f | head -n 1)
-          fi
-          yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+          cat > "$RUNNER_TEMP/d8_wrapper.py" <<'EOF'
+          #!/usr/bin/env python3
+          import os, sys, tempfile, zipfile
 
-          sudo mkdir -p /usr/lib/android-sdk
-          sudo ln -sfn "$ANDROID_HOME/build-tools" /usr/lib/android-sdk/build-tools
-          sudo ln -sfn "$ANDROID_HOME/platforms" /usr/lib/android-sdk/platforms
+          args = sys.argv[1:]
+          tmp = tempfile.mkdtemp()
+          seen, out, skip = set(), [], False
 
-          if [ ! -x "/usr/lib/android-sdk/build-tools/35.0.0/aapt2" ]; then
-            AAPT2_SRC=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | head -n 1)
-            if [ -n "$AAPT2_SRC" ]; then
-              sudo mkdir -p /usr/lib/android-sdk/build-tools/35.0.0
-              sudo cp "$AAPT2_SRC" /usr/lib/android-sdk/build-tools/35.0.0/aapt2
-              sudo chmod +x /usr/lib/android-sdk/build-tools/35.0.0/aapt2
-            fi
-          fi
+          for i, a in enumerate(args):
+              if skip or not a.endswith('.jar'):
+                  out.append(a)
+                  skip = a in ('--lib', '--classpath', '--output')
+                  continue
+              dst = os.path.join(tmp, '%d.jar' % i)
+              kept = removed = 0
+              with zipfile.ZipFile(a) as src, zipfile.ZipFile(dst, 'w') as new:
+                  for name in src.namelist():
+                      if not name.endswith('.class') or name.endswith('module-info.class'):
+                          continue
+                      if name in seen:
+                          removed += 1
+                          continue
+                      seen.add(name)
+                      new.writestr(name, src.read(name))
+                      kept += 1
+              print('%s: kept %d, removed %d duplicates' % (a, kept, removed), flush=True)
+              if kept:
+                  out.append(dst)
 
-      - name: Download dependencies
-        run: |
-          set -e
-          mkdir -p libs app/libs \
-            ../build_libs/shizuku_api \
-            ../build_libs/shizuku_provider \
-            ../build_libs/shizuku_aidl \
-            ../build_libs/shizuku_shared
-
-          curl -fsSL -o libs/bcprov-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar"
-          curl -fsSL -o libs/bcpkix-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.78.1/bcpkix-jdk18on-1.78.1.jar"
-          curl -fsSL -o libs/bcutil-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcutil-jdk18on/1.78.1/bcutil-jdk18on-1.78.1.jar"
-
-          curl -fsSL -o libs/shizuku-api.aar "https://repo1.maven.org/maven2/dev/rikka/shizuku/api/13.1.5/api-13.1.5.aar"
-          unzip -p libs/shizuku-api.aar classes.jar > libs/shizuku-classes.jar
-          test -s libs/shizuku-classes.jar
-
-          curl -fsSL -o libs/shizuku-provider.aar "https://repo1.maven.org/maven2/dev/rikka/shizuku/provider/13.1.5/provider-13.1.5.aar" || true
-          if [ -s libs/shizuku-provider.aar ]; then
-            unzip -p libs/shizuku-provider.aar classes.jar > libs/shizuku-provider-classes.jar || true
-          fi
-
-          cp libs/*.jar app/libs/
-          cp libs/bcprov-jdk18on.jar ../build_libs/bcprov.jar
-          cp libs/bcpkix-jdk18on.jar ../build_libs/bcpkix.jar
-          cp libs/bcutil-jdk18on.jar ../build_libs/bcutil.jar
-
-          cp libs/shizuku-classes.jar ../build_libs/shizuku_api/classes.jar
-          if [ -s libs/shizuku-provider-classes.jar ]; then
-            cp libs/shizuku-provider-classes.jar ../build_libs/shizuku_provider/classes.jar
-          else
-            cp libs/shizuku-classes.jar ../build_libs/shizuku_provider/classes.jar
-          fi
-          cp libs/shizuku-classes.jar ../build_libs/shizuku_aidl/classes.jar
-          cp libs/shizuku-classes.jar ../build_libs/shizuku_shared/classes.jar
-
-          ls -la ../build_libs/ ../build_libs/shizuku_*
-
-      - name: Patch and run build_apk.sh
-        env:
-          ANDROID_HOME: /usr/local/lib/android/sdk
-          ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
-          ANDROID_SDK: /usr/local/lib/android/sdk
-        run: |
-          set -e
-          test -f ./build_apk.sh
-          sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
-
-          JARS_CP=$(find "$(pwd)/libs" -maxdepth 1 -name "*.jar" | paste -sd ':' -)
-          JARS_CP="$JARS_CP" python3 - <<'EOF'
-          import os, re
-          from pathlib import Path
-
-          p = Path("build_apk.sh")
-          txt = p.read_text(encoding="utf-8")
-          jars = os.environ["JARS_CP"]
-
-          def repl(m):
-              full = m.group(0)
-              if "-classpath" in full:
-                  return re.sub(r'(-classpath\s+)(\S+)', rf'\1\2:{jars}', full, count=1)
-              if "-cp " in full:
-                  return re.sub(r'(-cp\s+)(\S+)', rf'\1\2:{jars}', full, count=1)
-              return full.replace("javac ", f'javac -cp "{jars}" ', 1)
-
-          new_txt = re.sub(r'javac[^\n]*', repl, txt)
-          p.write_text(new_txt, encoding="utf-8")
+          real = os.path.realpath(__file__) + '.real'
+          os.execv(real, [real] + out)
           EOF
+          for d8 in "$ANDROID_HOME"/build-tools/*/d8; do
+            sudo mv "$d8" "$d8.real"
+            sudo install -m 755 "$RUNNER_TEMP/d8_wrapper.py" "$d8"
+          done
 
-          chmod +x ./build_apk.sh
-          ./build_apk.sh
+      # إذا عندك تعديلات (patch) على build_apk.sh في الملف القديم، حطها قبل سطر bash
+      - name: Patch and run build_apk.sh
+        run: |
+          chmod +x build_apk.sh
+          bash build_apk.sh
+
+      - name: Collect APK
+        run: |
+          mkdir -p "$RUNNER_TEMP/apk"
+          find "$GITHUB_WORKSPACE/.." -name '*.apk' -exec cp {} "$RUNNER_TEMP/apk/" \;
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: app-debug-apk
-          path: "**/*.apk"
+          name: app-apk
+          path: ${{ runner.temp }}/apk/*.apk
+          if-no-files-found: error
           
