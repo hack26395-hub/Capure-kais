@@ -17,6 +17,15 @@ jobs:
           distribution: temurin
           java-version: '17'
 
+      # build_apk.sh يلوج على الـ SDK في /usr/lib/android-sdk
+      - name: Setup Android SDK path
+        run: |
+          if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
+          sudo rm -rf /usr/lib/android-sdk
+          sudo ln -s "$ANDROID_HOME" /usr/lib/android-sdk
+
       # يلف d8 باش ينحي الـ classes المكررة بين الـ jars
       - name: Deduplicate classes in d8
         run: |
