@@ -45,40 +45,44 @@ jobs:
             fi
           fi
 
-      - name: Download Bouncy Castle jars
+      - name: Download dependencies (Bouncy Castle & Shizuku)
         run: |
-          mkdir -p libs app/libs app/src/main/libs
+          mkdir -p libs app/libs
           curl -fsSL -o libs/bcprov-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcpkix-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.78.1/bcpkix-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcutil-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcutil-jdk18on/1.78.1/bcutil-jdk18on-1.78.1.jar"
+          curl -fsSL -o libs/shizuku-api.aar "https://repo1.maven.org/maven2/dev/rikka/shizuku/api/13.1.5/api-13.1.5.aar" || true
+          if [ -s libs/shizuku-api.aar ]; then
+            unzip -p libs/shizuku-api.aar classes.jar > libs/shizuku-classes.jar || true
+          fi
           cp libs/*.jar app/libs/
-          cp libs/*.jar app/src/main/libs/
           ls -la libs/
 
-      - name: Install Gradle if needed
-        run: |
-          if [ ! -f "./gradlew" ] && ! command -v gradle >/dev/null 2>&1; then
-            sudo apt-get update && sudo apt-get install -y gradle
-          fi
-
-      - name: Run build script or Gradle
+      - name: Run build script
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_SDK: /usr/local/lib/android/sdk
-          CLASSPATH: "libs/*:app/libs/*"
-          JAVA_TOOL_OPTIONS: "-Djava.class.path=libs/*:app/libs/*"
         run: |
           if [ -f "./build_apk.sh" ]; then
             sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
-            grep -n "javac" ./build_apk.sh || true
+            DEPS_CP=$(find "$(pwd)/libs" -name "*.jar" -printf "%p:" | sed 's/:$//')
+            DEPS_CP="$DEPS_CP" python3 - <<'PY'
+              from pathlib import Path
+              import os
+              p = Path("build_apk.sh")
+              txt = p.read_text()
+              deps = os.environ.get("DEPS_CP", "")
+              if deps and "javac" in txt:
+                  lines = []
+                  for line in txt.splitlines():
+                      if "javac" in line and "-classpath" not in line and "-cp " not in line:
+                          line = line.replace("javac ", f'javac -cp "{deps}:" ')
+                      lines.append(line)
+                  p.write_text("\n".join(lines) + "\n")
+              PY
             chmod +x ./build_apk.sh
             ./build_apk.sh
-          elif [ -f "./gradlew" ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --stacktrace
-          else
-            gradle assembleDebug --stacktrace
           fi
 
       - name: Upload APK artifact
@@ -86,3 +90,4 @@ jobs:
         with:
           name: app-debug-apk
           path: "**/*.apk"
+          
