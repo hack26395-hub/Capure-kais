@@ -45,6 +45,13 @@ jobs:
             fi
           fi
 
+      - name: Download Bouncy Castle jars
+        run: |
+          mkdir -p libs
+          curl -fsSL -o libs/bcprov-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar"
+          curl -fsSL -o libs/bcpkix-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.78.1/bcpkix-jdk18on-1.78.1.jar"
+          curl -fsSL -o libs/bcutil-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcutil-jdk18on/1.78.1/bcutil-jdk18on-1.78.1.jar"
+
       - name: Install Gradle if needed
         run: |
           if [ ! -f "./gradlew" ] && ! command -v gradle >/dev/null 2>&1; then
@@ -56,6 +63,7 @@ jobs:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
           ANDROID_SDK: /usr/local/lib/android/sdk
+          CLASSPATH: "libs/*"
         run: |
           if [ -f "./build_apk.sh" ]; then
             sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
