@@ -17,70 +17,48 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # build_apk.sh يلوج على الـ SDK في /usr/lib/android-sdk
       - name: Setup Android SDK path
         run: |
-          if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ]; then
-            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          SM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" ] || [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]; then
+            yes | "$SM" "build-tools;35.0.0" "platforms;android-35"
           fi
           sudo rm -rf /usr/lib/android-sdk
           sudo ln -s "$ANDROID_HOME" /usr/lib/android-sdk
 
-      # يلف d8 باش ينحي الـ classes المكررة بين الـ jars
-      - name: Deduplicate classes in d8
+      - name: Download libraries
         run: |
-          cat > "$RUNNER_TEMP/d8_wrapper.py" <<'EOF'
-          #!/usr/bin/env python3
-          import os, sys, tempfile, zipfile
+          set -e
+          LIB="$GITHUB_WORKSPACE/../build_libs"
+          MVN=https://repo1.maven.org/maven2
+          mkdir -p "$LIB"
 
-          args = sys.argv[1:]
-          tmp = tempfile.mkdtemp()
-          seen, out, skip = set(), [], False
-
-          for i, a in enumerate(args):
-              if skip or not a.endswith('.jar'):
-                  out.append(a)
-                  skip = a in ('--lib', '--classpath', '--output')
-                  continue
-              dst = os.path.join(tmp, '%d.jar' % i)
-              kept = removed = 0
-              with zipfile.ZipFile(a) as src, zipfile.ZipFile(dst, 'w') as new:
-                  for name in src.namelist():
-                      if not name.endswith('.class') or name.endswith('module-info.class'):
-                          continue
-                      if name in seen:
-                          removed += 1
-                          continue
-                      seen.add(name)
-                      new.writestr(name, src.read(name))
-                      kept += 1
-              print('%s: kept %d, removed %d duplicates' % (a, kept, removed), flush=True)
-              if kept:
-                  out.append(dst)
-
-          real = os.path.realpath(__file__) + '.real'
-          os.execv(real, [real] + out)
-          EOF
-          for d8 in "$ANDROID_HOME"/build-tools/*/d8; do
-            sudo mv "$d8" "$d8.real"
-            sudo install -m 755 "$RUNNER_TEMP/d8_wrapper.py" "$d8"
+          for a in api provider aidl shared; do
+            mkdir -p "$LIB/shizuku_$a"
+            curl -fsSL -o "$LIB/$a.aar" "$MVN/dev/rikka/shizuku/$a/13.1.5/$a-13.1.5.aar"
+            unzip -o -q "$LIB/$a.aar" classes.jar -d "$LIB/shizuku_$a"
           done
 
-      # إذا عندك تعديلات (patch) على build_apk.sh في الملف القديم، حطها قبل سطر bash
-      - name: Patch and run build_apk.sh
-        run: |
-          chmod +x build_apk.sh
-          bash build_apk.sh
+          for a in bcprov bcpkix bcutil; do
+            curl -fsSL -o "$LIB/$a.jar" "$MVN/org/bouncycastle/$a-jdk18on/1.78.1/$a-jdk18on-1.78.1.jar"
+          done
 
-      - name: Collect APK
-        run: |
-          mkdir -p "$RUNNER_TEMP/apk"
-          find "$GITHUB_WORKSPACE/.." -name '*.apk' -exec cp {} "$RUNNER_TEMP/apk/" \;
+          # bcpkix يحتاج bcutil: ندمجوهم في jar واحد
+          mkdir "$LIB/merge"
+          cd "$LIB/merge"
+          unzip -o -q ../bcutil.jar -x 'META-INF/*'
+          unzip -o -q ../bcpkix.jar -x 'META-INF/*'
+          rm ../bcpkix.jar
+          zip -q -r ../bcpkix.jar .
+          zip -q -d ../bcprov.jar 'META-INF/*'
+
+      - name: Run build_apk.sh
+        run: bash build_apk.sh
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: app-apk
-          path: ${{ runner.temp }}/apk/*.apk
+          path: build_manual/ShizukuMitmFF-debug.apk
           if-no-files-found: error
           
