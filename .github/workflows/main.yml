@@ -30,7 +30,20 @@ jobs:
             SDKMANAGER=$(find "$ANDROID_HOME" -name sdkmanager -type f | head -n 1)
           fi
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses || true
-          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+          "$SDKMANAGER" --sdk_root="$ANDROID_HOME" "platform-tools" "platforms;android-34" "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+
+          sudo mkdir -p /usr/lib/android-sdk
+          sudo ln -sfn "$ANDROID_HOME/build-tools" /usr/lib/android-sdk/build-tools
+          sudo ln -sfn "$ANDROID_HOME/platforms" /usr/lib/android-sdk/platforms
+
+          if [ ! -x "/usr/lib/android-sdk/build-tools/35.0.0/aapt2" ]; then
+            AAPT2_SRC=$(find "$ANDROID_HOME/build-tools" -name aapt2 -type f | head -n 1)
+            if [ -n "$AAPT2_SRC" ]; then
+              sudo mkdir -p /usr/lib/android-sdk/build-tools/35.0.0
+              sudo cp "$AAPT2_SRC" /usr/lib/android-sdk/build-tools/35.0.0/aapt2
+              sudo chmod +x /usr/lib/android-sdk/build-tools/35.0.0/aapt2
+            fi
+          fi
 
       - name: Install Gradle if needed
         run: |
@@ -42,8 +55,10 @@ jobs:
         env:
           ANDROID_HOME: /usr/local/lib/android/sdk
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+          ANDROID_SDK: /usr/local/lib/android/sdk
         run: |
           if [ -f "./build_apk.sh" ]; then
+            sed -i 's|/usr/lib/android-sdk|/usr/local/lib/android/sdk|g' ./build_apk.sh
             chmod +x ./build_apk.sh
             ./build_apk.sh
           elif [ -f "./gradlew" ]; then
