@@ -14,19 +14,31 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          cmdline-tools-version: "20.0"
+
+      - name: Install Gradle if needed
+        run: |
+          if [ ! -f "./gradlew" ] && ! command -v gradle >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y gradle
+          fi
 
       - name: Run build script or Gradle
         run: |
           if [ -f "./build_apk.sh" ]; then
             chmod +x ./build_apk.sh
             ./build_apk.sh
+          elif [ -f "./gradlew" ]; then
+            chmod +x ./gradlew
+            ./gradlew assembleDebug --stacktrace
           else
             gradle assembleDebug --stacktrace
           fi
@@ -36,4 +48,3 @@ jobs:
         with:
           name: app-debug-apk
           path: "**/*.apk"
-          
