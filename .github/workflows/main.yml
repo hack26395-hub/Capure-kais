@@ -47,21 +47,40 @@ jobs:
       - name: Download dependencies
         run: |
           set -e
-          mkdir -p libs app/libs ../build_libs
+          mkdir -p libs app/libs \
+            ../build_libs/shizuku_api \
+            ../build_libs/shizuku_provider \
+            ../build_libs/shizuku_aidl \
+            ../build_libs/shizuku_shared
+
           curl -fsSL -o libs/bcprov-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcprov-jdk18on/1.78.1/bcprov-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcpkix-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcpkix-jdk18on/1.78.1/bcpkix-jdk18on-1.78.1.jar"
           curl -fsSL -o libs/bcutil-jdk18on.jar "https://repo1.maven.org/maven2/org/bouncycastle/bcutil-jdk18on/1.78.1/bcutil-jdk18on-1.78.1.jar"
+
           curl -fsSL -o libs/shizuku-api.aar "https://repo1.maven.org/maven2/dev/rikka/shizuku/api/13.1.5/api-13.1.5.aar"
           unzip -p libs/shizuku-api.aar classes.jar > libs/shizuku-classes.jar
           test -s libs/shizuku-classes.jar
 
+          curl -fsSL -o libs/shizuku-provider.aar "https://repo1.maven.org/maven2/dev/rikka/shizuku/provider/13.1.5/provider-13.1.5.aar" || true
+          if [ -s libs/shizuku-provider.aar ]; then
+            unzip -p libs/shizuku-provider.aar classes.jar > libs/shizuku-provider-classes.jar || true
+          fi
+
           cp libs/*.jar app/libs/
-          cp libs/*.jar ../build_libs/
           cp libs/bcprov-jdk18on.jar ../build_libs/bcprov.jar
           cp libs/bcpkix-jdk18on.jar ../build_libs/bcpkix.jar
           cp libs/bcutil-jdk18on.jar ../build_libs/bcutil.jar
-          cp libs/shizuku-classes.jar ../build_libs/shizuku.jar
-          ls -lh ../build_libs/
+
+          cp libs/shizuku-classes.jar ../build_libs/shizuku_api/classes.jar
+          if [ -s libs/shizuku-provider-classes.jar ]; then
+            cp libs/shizuku-provider-classes.jar ../build_libs/shizuku_provider/classes.jar
+          else
+            cp libs/shizuku-classes.jar ../build_libs/shizuku_provider/classes.jar
+          fi
+          cp libs/shizuku-classes.jar ../build_libs/shizuku_aidl/classes.jar
+          cp libs/shizuku-classes.jar ../build_libs/shizuku_shared/classes.jar
+
+          ls -la ../build_libs/ ../build_libs/shizuku_*
 
       - name: Patch and run build_apk.sh
         env:
